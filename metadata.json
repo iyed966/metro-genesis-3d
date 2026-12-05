@@ -1,0 +1,6 @@
+{
+  "name": "METRO-GENESIS 3D : Littoral & Métropole",
+  "description": "City-builder 3D 60 FPS avec relief continu, mers animées, port maritime, aéroport, réseau de bus, tourisme, exportations et contrôle total du maire.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
