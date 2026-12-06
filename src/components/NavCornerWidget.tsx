@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Compass, Globe2, Home, Map as MapIcon, ChevronDown, ChevronUp } from 'lucide-react';
 import { CameraPreset, GRID_SIZE, HALF_MAP, TILE_SIZE, TileData } from '../types/game';
+import { isRailTile } from '../engine/simulation';
 import type { CameraViewInfo } from './CityViewport';
 
 interface NavCornerWidgetProps {
@@ -52,20 +53,36 @@ export const NavCornerWidget: React.FC<NavCornerWidgetProps> = ({
         else if (t.terrain === 'fertile') fill = '#638c3e';
 
         if (t.building === 'highway') fill = '#f59e0b';
-        else if (t.building === 'road') fill = t.hasBusStop ? '#14b8a6' : '#94a3b8';
-        else if (t.building === 'residential') fill = '#10b981';
+        else if (t.building === 'train_station' || t.building === 'freight_station') fill = '#a855f7';
+        else if (isRailTile(t) && t.building !== 'road') fill = '#8b5cf6';
+        else if (t.building === 'road') {
+          fill = t.hasRail ? '#a78bfa' : t.hasBusStop ? '#14b8a6' : '#94a3b8';
+        }
+        else if (t.building === 'residential' || t.building === 'mountain_chalet') fill = '#10b981';
         else if (t.building === 'commercial') fill = '#3b82f6';
         else if (t.building === 'industrial' || t.building === 'metal_mine' || t.building === 'hightech_factory')
           fill = '#d97706';
-        else if (t.building === 'seaport') fill = '#06b6d4';
+        else if (t.building === 'seaport' || t.building === 'hydro_dam') fill = '#06b6d4';
         else if (t.building === 'airport') fill = '#e0f2fe';
+        else if (t.building === 'amusement_park') fill = '#ec4899';
+        else if (t.building === 'water_park') fill = '#22d3ee';
+        else if (t.building === 'ski_resort') fill = '#f8fafc';
         else if (t.building === 'monument' || t.building === 'luxury_hotel' || t.building === 'scenic_park')
           fill = '#eab308';
-        else if (t.building === 'police' || t.building === 'police_hq') fill = '#60a5fa';
+        else if (t.building === 'police' || t.building === 'police_hq' || t.building === 'border_outpost')
+          fill = '#60a5fa';
         else if (t.building === 'park') fill = '#22c55e';
 
         ctx.fillStyle = fill;
         ctx.fillRect(x * cell, z * cell, Math.ceil(cell), Math.ceil(cell));
+
+        if (t.owner === 'neighbor') {
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.22)';
+          ctx.fillRect(x * cell, z * cell, Math.ceil(cell), Math.ceil(cell));
+        } else if (t.isBorder) {
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.55)';
+          ctx.fillRect(x * cell, z * cell, Math.ceil(cell), Math.ceil(cell));
+        }
       }
     }
 
@@ -97,7 +114,7 @@ export const NavCornerWidget: React.FC<NavCornerWidgetProps> = ({
   };
 
   return (
-    <div className="pointer-events-auto fixed bottom-[106px] right-[12px] z-20 flex flex-col items-end gap-1.5 select-none">
+    <div className="pointer-events-auto fixed bottom-3 right-3 z-20 flex flex-col items-end gap-1.5 select-none">
       {/* Camera View Preset Shortcuts */}
       <div className="flex items-center gap-1 bg-[#0B1018]/90 border border-white/12 rounded-lg p-1 shadow-xl">
         <button

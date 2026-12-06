@@ -4,6 +4,7 @@ import { ChirpMessage, CitizenSentiment } from '../types/game';
 
 interface ChirperFeedProps {
   messages: ChirpMessage[];
+  leftDockCollapsed?: boolean;
 }
 
 const SENTIMENT_STYLE: Record<
@@ -57,7 +58,7 @@ function playSoftChime(sentiment: CitizenSentiment) {
   }
 }
 
-export const ChirperFeed: React.FC<ChirperFeedProps> = ({ messages }) => {
+export const ChirperFeed: React.FC<ChirperFeedProps> = ({ messages, leftDockCollapsed = false }) => {
   const [minimized, setMinimized] = useState(false);
   const [muted, setMuted] = useState(true); // Muted by default
   const lastMsgIdRef = useRef<string | null>(messages[0]?.id ?? null);
@@ -74,7 +75,11 @@ export const ChirperFeed: React.FC<ChirperFeedProps> = ({ messages }) => {
   }, [messages, muted]);
 
   return (
-    <aside className="pointer-events-auto fixed top-14 left-4 z-20 w-76 bg-[#0B1018]/92 border border-white/12 rounded-xl shadow-2xl overflow-hidden text-slate-100 select-none">
+    <aside
+      className={`pointer-events-auto fixed top-14 z-20 w-72 bg-[#0B1018]/92 border border-white/12 rounded-xl shadow-2xl overflow-hidden text-slate-100 select-none transition-[left] duration-200 ${
+        leftDockCollapsed ? 'left-4' : 'left-[68px]'
+      }`}
+    >
       {/* Header */}
       <div className="w-full flex items-center justify-between px-3 py-2 bg-slate-900/90 border-b border-white/10">
         <button
@@ -112,7 +117,7 @@ export const ChirperFeed: React.FC<ChirperFeedProps> = ({ messages }) => {
 
       {/* Feed List */}
       {!minimized && (
-        <div className="max-h-64 overflow-y-auto hud-scroll divide-y divide-white/8">
+        <div className="max-h-48 overflow-y-auto hud-scroll divide-y divide-white/8">
           {messages.map((msg) => {
             const st = SENTIMENT_STYLE[msg.sentiment];
             const initials = msg.author

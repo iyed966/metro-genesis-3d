@@ -4,6 +4,7 @@ import {
   Bus,
   Camera,
   Droplets,
+  Flag,
   FolderOpen,
   Landmark,
   Layers,
@@ -12,28 +13,37 @@ import {
   Play,
   ShieldAlert,
   Sun,
+  TrainFront,
   Users,
   Vote,
   Zap,
 } from 'lucide-react';
-import { CityMetrics, MayorState, OverlayMode, SimSpeed } from '../types/game';
+import {
+  CityMetrics,
+  MayorState,
+  NeighborCityState,
+  OverlayMode,
+  SimSpeed,
+} from '../types/game';
 import { formatMillions } from '../utils/format';
 
 interface TopBarProps {
   metrics: CityMetrics;
   mayor: MayorState;
+  neighbor: NeighborCityState;
   simSpeed: SimSpeed;
   overlayMode: OverlayMode;
   gangPactActive: boolean;
   onSetSpeed: (s: SimSpeed) => void;
   onSetOverlay: (m: OverlayMode) => void;
   onOpenMairie: () => void;
+  onOpenDiplomacy: () => void;
   onOpenSaveLoad: () => void;
 }
 
 const OVERLAY_OPTIONS: { id: OverlayMode; label: string; color: string }[] = [
   { id: 'normal', label: 'Vue Normale', color: '#94a3b8' },
-  { id: 'transit', label: 'Réseau de Bus & Ports', color: '#14b8a6' },
+  { id: 'transit', label: 'Bus, Rail & Ports', color: '#8b5cf6' },
   { id: 'resources', label: 'Ressources & Sommets', color: '#38bdf8' },
   { id: 'tourism', label: 'Tourisme & Attractivité', color: '#eab308' },
   { id: 'crime', label: 'Criminalité & Manifs', color: '#f43f5e' },
@@ -51,12 +61,14 @@ function formatHour(hour: number): string {
 export const TopBar: React.FC<TopBarProps> = ({
   metrics,
   mayor,
+  neighbor,
   simSpeed,
   overlayMode,
   gangPactActive,
   onSetSpeed,
   onSetOverlay,
   onOpenMairie,
+  onOpenDiplomacy,
   onOpenSaveLoad,
 }) => {
   const [overlayMenuOpen, setOverlayMenuOpen] = useState(false);
@@ -114,6 +126,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           <Bus className="w-3.5 h-3.5 text-teal-400" />
           <span className="font-mono-num text-xs font-semibold text-teal-200">
             {metrics.busStopCount}
+          </span>
+        </div>
+
+        <div
+          className="flex items-center gap-1 shrink-0"
+          title={`Gares : ${metrics.stationCount} · Tronçons ferrés : ${metrics.railCount} · Passagers train : ${metrics.trainPassengers.toLocaleString('fr-FR')}`}
+        >
+          <TrainFront className="w-3.5 h-3.5 text-violet-400" />
+          <span className="font-mono-num text-xs font-semibold text-violet-200">
+            {metrics.stationCount}
           </span>
         </div>
 
@@ -324,6 +346,37 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <Landmark className={`w-3.5 h-3.5 ${gangPactActive ? 'text-rose-400' : 'text-amber-400'}`} />
           <span>Mairie{gangPactActive ? ' · Pacte' : ''}</span>
+        </button>
+
+        <button
+          onClick={onOpenDiplomacy}
+          title={`Cité-État ${neighbor.name} (${neighbor.relation}/100) · Flux : +${formatMillions(neighbor.tradeIncomePerDay)}/j`}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            neighbor.stance === 'war'
+              ? 'bg-red-700/40 border-red-400 text-red-100 hover:bg-red-700/60'
+              : neighbor.ultimatumPending || neighbor.sabotageTicks > 0 || neighbor.spyActiveTicks > 0
+                ? 'bg-amber-600/30 border-amber-400 text-amber-100 hover:bg-amber-600/45'
+                : neighbor.stance === 'blockade' || neighbor.stance === 'tension'
+                  ? 'bg-rose-950/50 border-rose-400/50 text-rose-200 hover:bg-rose-900/60'
+                  : neighbor.stance === 'annexed'
+                    ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 hover:bg-indigo-600/35'
+                    : 'bg-emerald-600/20 border-emerald-400/40 text-emerald-200 hover:bg-emerald-600/35'
+          }`}
+        >
+          <Flag className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline">
+            {neighbor.stance === 'war'
+              ? 'Guerre!'
+              : neighbor.ultimatumPending
+                ? 'Ultimatum!'
+                : neighbor.sabotageTicks > 0 || neighbor.spyActiveTicks > 0
+                  ? 'Alerte Nord'
+                  : neighbor.stance === 'annexed'
+                    ? 'Annexée'
+                    : neighbor.stance === 'blockade'
+                      ? 'Blocus'
+                      : 'Valmont'}
+          </span>
         </button>
 
         <button

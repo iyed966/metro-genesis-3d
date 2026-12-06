@@ -231,6 +231,14 @@ export const MairieModal: React.FC<MairieModalProps> = ({
                       +{formatMillions(eco.tourismIncome * TICKS_PER_DAY)}/j
                     </span>
                   </div>
+                  {eco.neighborTradeIncome > 0 && (
+                    <div className="flex justify-between text-slate-300">
+                      <span>Commerce frontalier (Valmont)</span>
+                      <span className="font-mono-num text-violet-300">
+                        +{formatMillions(eco.neighborTradeIncome * TICKS_PER_DAY)}/j
+                      </span>
+                    </div>
+                  )}
                   {policies.gangPact && (
                     <div className="flex justify-between text-rose-300">
                       <span>Pacte secret des Gangs</span>

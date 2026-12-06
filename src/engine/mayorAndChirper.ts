@@ -7,6 +7,7 @@ import {
   GRID_SIZE,
   MANDATE_DAYS,
   MayorState,
+  NeighborCityState,
   PoliciesState,
   TileData,
 } from '../types/game';
@@ -250,6 +251,7 @@ export function generateContextualChirp(
   policies: PoliciesState,
   mayor: MayorState,
   lastTexts: string[],
+  neighbor?: NeighborCityState | null,
 ): ChirpMessage | null {
   let policeCount = 0;
   let noPowerCount = 0;
@@ -259,13 +261,32 @@ export function generateContextualChirp(
   let depletedCount = 0;
   let skyscrapersCount = 0;
 
+  let seaportExpanded = false;
+  let seaportCruiseReady = false;
+  let airportExpanded = false;
+  let airportModernized = false;
+  let amusementCount = 0;
+  let waterParkCount = 0;
+  let skiCount = 0;
+
   for (let x = 0; x < GRID_SIZE; x++) {
     for (let z = 0; z < GRID_SIZE; z++) {
       const t = grid[x][z];
-      if (t.building === 'none') continue;
+      if (t.owner === 'neighbor' || t.building === 'none' || t.isAnchor === false) continue;
       if ((t.building === 'police' || t.building === 'police_hq') && t.active !== false) {
         policeCount++;
       }
+      if (t.building === 'seaport') {
+        if ((t.expansionTier ?? 1) >= 2) seaportExpanded = true;
+        if (t.level >= 3) seaportCruiseReady = true;
+      }
+      if (t.building === 'airport') {
+        if ((t.expansionTier ?? 1) >= 2) airportExpanded = true;
+        if (t.level >= 2) airportModernized = true;
+      }
+      if (t.building === 'amusement_park' && t.active !== false) amusementCount++;
+      if (t.building === 'water_park' && t.active !== false) waterParkCount++;
+      if (t.building === 'ski_resort' && t.active !== false) skiCount++;
       if (t.alerts.includes('power')) noPowerCount++;
       if (t.alerts.includes('water')) noWaterCount++;
       if (t.alerts.includes('road')) noRoadCount++;
@@ -279,33 +300,81 @@ export function generateContextualChirp(
 
   let tierPool: CandidateChirp[] = [];
 
-  // PRIORITY 1: Missing police OR crime > 25%
-  if (policeCount === 0) {
+  // PRIORITY 0: Active border war, neighbor sabotage/spies/ultimatum, or blockade
+  if (neighbor && neighbor.stance === 'war') {
+    tierPool = [
+      {
+        role: 'Correspondant de presse',
+        text: `⚔️ Assaut blindé en cours à la frontière de ${neighbor.name} ! Les habitants observent les échanges de tirs au poste douanier.`,
+        hashtag: '#CriseFrontalière',
+        sentiment: 'angry',
+      },
+    ];
+  } else if (neighbor && neighbor.ultimatumPending) {
+    tierPool = [
+      {
+        role: 'Analyste politique',
+        text: `⚠️ ${neighbor.name} exige un tribut de ${formatMillions(neighbor.ultimatumPending.amount)} ! Ouvrez la Diplomatie pour payer, refuser ou riposter.`,
+        hashtag: '#Ultimatum',
+        sentiment: 'angry',
+      },
+    ];
+  } else if (neighbor && (neighbor.sabotageTicks > 0 || neighbor.spyActiveTicks > 0)) {
+    tierPool = [
+      {
+        role: 'Agent de sécurité',
+        text:
+          neighbor.sabotageTicks > 0
+            ? `🚧 Sabotage ferroviaire et douanier attribué à ${neighbor.name} ! Lancez une riposte de contre-espionnage en Diplomatie.`
+            : `🕵️ Des agents provocateurs de ${neighbor.name} sèment le trouble au Nord ! Déployez le contre-espionnage pour nettoyer le secteur.`,
+        hashtag: '#GuerreHybride',
+        sentiment: 'angry',
+      },
+    ];
+  } else if (neighbor && neighbor.stance === 'blockade') {
+    tierPool = [
+      {
+        role: 'Transporteur routier',
+        text: `🚧 Blocus douanier avec ${neighbor.name} ! Les échanges frontaliers sont coupés tant que les relations restent tendues.`,
+        hashtag: '#BlocusFrontalier',
+        sentiment: 'warning',
+      },
+    ];
+  }
+
+  // PRIORITY 1: Missing police, active visible street crimes, OR crime > 25%
+  if (tierPool.length === 0 && policeCount === 0) {
     tierPool = [
       {
         role: 'Riverain inquiet',
-        text: "🚨 Il n'y a aucun commissariat dans la ville ! L'insécurité inquiète tous les quartiers.",
+        text:
+          metrics.crimeIncidentsCount > 0
+            ? `🚨 Aucun commissariat en ville ! ${metrics.crimeIncidentsCount} délit${metrics.crimeIncidentsCount > 1 ? 's' : ''} actif${metrics.crimeIncidentsCount > 1 ? 's' : ''} dans les rues : les piétons contournent ces quartiers.`
+            : "🚨 Il n'y a aucun commissariat dans la ville ! L'insécurité inquiète tous les quartiers.",
         hashtag: '#PoliceUrgente',
         sentiment: 'angry',
       },
       {
         role: 'Commerçant',
-        text: '🚨 Zéro présence policière dans nos rues : ouvrez un commissariat avant que la délinquance ne s’installe !',
+        text: '🚨 Zéro présence policière dans nos rues : ouvrez un commissariat avant que les cambriolages et le racket ne se généralisent !',
         hashtag: '#SécuritéAbsente',
         sentiment: 'angry',
       },
     ];
-  } else if (metrics.crimeIndex > 25) {
+  } else if (metrics.crimeIncidentsCount > 0 || metrics.crimeIndex > 25) {
     tierPool = [
       {
         role: 'Habitante',
-        text: `🚨 La criminalité atteint ${metrics.crimeIndex}% ! Renforcez les commissariats, affectez des patrouilles ou ouvrez un QG d'Intervention.`,
+        text:
+          metrics.crimeIncidentsCount > 0
+            ? `🚨 ${metrics.crimeIncidentsCount} délit${metrics.crimeIncidentsCount > 1 ? 's' : ''} visible${metrics.crimeIncidentsCount > 1 ? 's' : ''} en ville (criminalité ${metrics.crimeIndex}%) ! Cliquez sur les zones rouges pour envoyer une patrouille.`
+            : `🚨 La criminalité atteint ${metrics.crimeIndex}% ! Renforcez les commissariats, affectez des patrouilles ou ouvrez un QG d'Intervention.`,
         hashtag: '#Insécurité',
         sentiment: 'angry',
       },
       {
         role: 'Commerçant',
-        text: `🔫 Trop de cambriolages et de trafics (${metrics.crimeIndex}% de criminalité) ! Nos clients et les touristes fuient le littoral.`,
+        text: `🔫 Cambriolages et trafics perturbent nos avenues (${metrics.crimeIndex}% de criminalité) : les passants évitent les rues dangereuses !`,
         hashtag: '#Criminalité',
         sentiment: 'angry',
       },
@@ -429,12 +498,15 @@ export function generateContextualChirp(
     }
   }
 
-  // PRIORITY 5: Positive praises (Seaport, Airport, Bus lines, Tourism boom, Export boom, Skyscrapers)
+  // PRIORITY 5: Positive praises (Seaport, Airport, Pedestrians/Bus lines, Tourism boom, Export boom, Skyscrapers)
   if (tierPool.length === 0) {
     if (metrics.airportCount > 0) {
       tierPool.push({
         role: 'Voyageuse ravie',
-        text: `✈️ L'Aéroport International fait décoller la métropole ! Des milliers de touristes survolent le littoral (${metrics.tourismVisitors.toLocaleString('fr-FR')} visiteurs).`,
+        text:
+          airportExpanded || airportModernized
+            ? `✈️ Le grand Aéroport International (${airportExpanded ? 'double piste' : 'terminal modernisé'}) propulse le tourisme à ${metrics.tourismVisitors.toLocaleString('fr-FR')} visiteurs !`
+            : `✈️ L'Aéroport International fait décoller la métropole ! Les gros-porteurs amènent ${metrics.tourismVisitors.toLocaleString('fr-FR')} visiteurs sur le littoral.`,
         hashtag: '#AéroportMétropole',
         sentiment: 'satisfied',
       });
@@ -442,17 +514,79 @@ export function generateContextualChirp(
     if (metrics.seaportCount > 0) {
       tierPool.push({
         role: 'Capitaine maritime',
-        text: `🚢 Les cargos entrent au Port Maritime ! Nos exportations bondissent à +${formatMillions(metrics.exportIncome * 48)}/jour.`,
+        text: seaportCruiseReady
+          ? `🚢 Paquebots de croisière et grands cargos accostent au Port rénové ! Exportations à +${formatMillions(metrics.exportIncome * 48)}/jour.`
+          : seaportExpanded
+            ? `🚢 Le Port Maritime agrandi tourne à plein régime avec ses nouveaux quais (+${formatMillions(metrics.exportIncome * 48)}/jour) !`
+            : `🚢 Les grands porte-conteneurs entrent au Port Maritime ! Nos exportations bondissent à +${formatMillions(metrics.exportIncome * 48)}/jour.`,
         hashtag: '#PortMaritime',
         sentiment: 'satisfied',
       });
     }
-    if (metrics.busLineCount > 0 && metrics.busPassengers > 0) {
+    if (metrics.stationCount >= 2 || metrics.trainPassengers > 0) {
+      tierPool.push({
+        role: 'Navetteur ferroviaire',
+        text:
+          neighbor && neighbor.railLinked && neighbor.stance !== 'annexed'
+            ? `🚆 Le train express relie nos gares jusqu’à ${neighbor.name} (${metrics.trainPassengers} voyageurs) ! Le trafic routier respire.`
+            : `🚆 Les nouveaux trains de voyageurs (${metrics.stationCount} gares, ${metrics.trainPassengers} passagers) fluidifient toute la métropole !`,
+        hashtag: '#RéseauFerroviaire',
+        sentiment: 'satisfied',
+      });
+    }
+    if (neighbor && neighbor.stance === 'annexed') {
+      tierPool.push({
+        role: 'Chroniqueur urbain',
+        text: `🏛️ L’intégration de ${neighbor.name} double l’envergure de notre métropole : ses gisements et sa gare servent désormais nos citoyens !`,
+        hashtag: '#GrandeMétropole',
+        sentiment: 'satisfied',
+      });
+    }
+    if (metrics.pedestriansCount > 24 && metrics.busLineCount > 0) {
+      tierPool.push({
+        role: 'Usagère du bus',
+        text: `🚶‍♂️ Les trottoirs sont vivants et sûrs : habitants et navetteurs prennent le bus aux arrêts (${metrics.busLineCount} ligne${metrics.busLineCount > 1 ? 's' : ''}) jusqu’aux commerces !`,
+        hashtag: '#MobilitéDouce',
+        sentiment: 'satisfied',
+      });
+    } else if (metrics.busLineCount > 0 && metrics.busPassengers > 0) {
       tierPool.push({
         role: 'Usagère du bus',
         text: `🚌 Quel confort ce réseau de bus (${metrics.busLineCount} ligne${metrics.busLineCount > 1 ? 's' : ''}, ${metrics.busPassengers} passagers) ! Les avenues respirent beaucoup mieux.`,
         hashtag: '#MobilitéDouce',
         sentiment: 'satisfied',
+      });
+    }
+    if (skiCount > 0) {
+      tierPool.push({
+        role: 'Moniteur de ski',
+        text: `⛷️ Les télécabines tournent à plein régime sur nos sommets ! La Station de Ski attire touristes et amateurs de glisse.`,
+        hashtag: '#StationDeSki',
+        sentiment: 'satisfied',
+      });
+    }
+    if (amusementCount > 0) {
+      tierPool.push({
+        role: 'Visiteur émerveillé',
+        text: `🎡 La grande roue et le grand huit du Parc d’attractions font vibrer toute la métropole jusqu’à la tombée du soir !`,
+        hashtag: '#ParcAttractions',
+        sentiment: 'satisfied',
+      });
+    }
+    if (waterParkCount > 0) {
+      tierPool.push({
+        role: 'Famille en vacances',
+        text: `🌊 Toboggans géants et bassin à vagues : le Parc aquatique est la nouvelle star estivale du littoral !`,
+        hashtag: '#ParcAquatique',
+        sentiment: 'satisfied',
+      });
+    }
+    if (neighbor && neighbor.stance !== 'annexed' && neighbor.mountainOutposts >= 3) {
+      tierPool.push({
+        role: 'Observateur alpin',
+        text: `🏔️ ${neighbor.name} fortifie les montagnes du Nord avec ses chalets, barrages hydroélectriques et avant-postes frontaliers.`,
+        hashtag: '#ExpansionAlpine',
+        sentiment: neighbor.relation >= 45 ? 'satisfied' : 'warning',
       });
     }
     if (metrics.tourismVisitors >= 220 && metrics.tourismAppeal >= 60) {

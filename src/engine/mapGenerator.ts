@@ -4,6 +4,7 @@ import {
   GRID_SIZE,
   MANDATE_DAYS,
   MayorState,
+  NeighborCityState,
   PoliciesState,
   TerrainType,
   TileData,
@@ -59,6 +60,8 @@ export function createInitialMetrics(treasury = 150.0): CityMetrics {
     unemploymentRate: 0,
     happiness: 78,
     crimeIndex: 8,
+    crimeIncidentsCount: 0,
+    policeCount: 0,
     activeProtests: 0,
     traffickingFoci: 0,
     metalExtractedTotal: 0,
@@ -70,6 +73,10 @@ export function createInitialMetrics(treasury = 150.0): CityMetrics {
     busStopCount: 0,
     busLineCount: 0,
     busPassengers: 0,
+    railCount: 0,
+    stationCount: 0,
+    trainPassengers: 0,
+    pedestriansCount: 0,
     trafficFlow: 100,
     powerProduced: 0,
     powerConsumed: 0,
@@ -93,6 +100,7 @@ export function createInitialMetrics(treasury = 150.0): CityMetrics {
       taxComIncome: 0,
       taxIndIncome: 0,
       exportIncome: 0,
+      neighborTradeIncome: 0,
       tourismIncome: 0,
       gangPactIncome: 0,
       carbonTaxIncome: 0,
@@ -126,16 +134,52 @@ export function createInitialMayor(metrics: CityMetrics): MayorState {
   };
 }
 
+export function createInitialNeighborState(): NeighborCityState {
+  return {
+    name: 'Valmont-sur-Mer',
+    treasury: 95.0,
+    population: 145,
+    security: 48,
+    relation: 66,
+    stance: 'trade',
+    roadLinked: false,
+    railLinked: false,
+    seaLinked: false,
+    tradeIncomePerDay: 0,
+    customsTariff: 8,
+    battleTicks: 0,
+    battlePowerPlayer: 0,
+    battlePowerNeighbor: 0,
+    lastOutcome: 'none',
+    resistanceTicks: 0,
+    sabotageTicks: 0,
+    spyActiveTicks: 0,
+    counterIntelCooldown: 0,
+    mountainOutposts: 1,
+    ultimatumPending: null,
+    lastHarassmentMsg: null,
+  };
+}
+
+export function isNeighborTerritoryCoord(x: number, z: number): boolean {
+  return x >= 20 && x <= 45 && z >= 2 && z <= 12;
+}
+
+export function isBorderStripCoord(x: number, z: number): boolean {
+  return (z === 13 && x >= 19 && x <= 46) || (x === 19 && z >= 2 && z <= 13);
+}
+
 export function generateTerrainGrid(seed: number): TileData[][] {
   const rand = seededRandom(seed);
   const grid: TileData[][] = [];
 
-  // 4 limited metal deposits in hills & inland foothills
+  // 5 limited metal deposits: 3 in player territory + 2 in Valmont / mountain peaks
   const metalCenters = [
-    { cx: 24, cz: 10, r: 2.3 },
+    { cx: 23, cz: 10, r: 2.1 },
+    { cx: 42, cz: 3, r: 1.9 },
     { cx: 36, cz: 35, r: 2.5 },
     { cx: 19, cz: 35, r: 2.2 },
-    { cx: 39, cz: 12, r: 2.2 },
+    { cx: 40, cz: 38, r: 2.2 },
   ];
 
   // Organic coastline along the West side (x ~ 10..15 with bay & headland)
@@ -144,9 +188,9 @@ export function generateTerrainGrid(seed: number): TileData[][] {
     Math.sin(z * 0.14 + seed * 0.1) * 2.9 +
     Math.cos(z * 0.07 - seed * 0.15) * 1.8;
 
-  // River inlet flowing from North-East mountains down to the Western Sea around z ~ 14..18
+  // River inlet flowing from North-East down to the Western Sea around z ~ 14..17
   const getRiverZ = (x: number) =>
-    15.5 + Math.sin(x * 0.19 + seed * 0.25) * 2.2;
+    15.5 + Math.sin(x * 0.19 + seed * 0.25) * 1.8;
 
   for (let x = 0; x < GRID_SIZE; x++) {
     const col: TileData[] = [];
@@ -155,24 +199,26 @@ export function generateTerrainGrid(seed: number): TileData[][] {
       const distFromCoast = x - coastX; // < 0 is open sea, > 0 is land
 
       const riverZ = getRiverZ(x);
-      const distFromRiver = x > coastX - 1 && x < 38 ? Math.abs(z - riverZ) : 99;
+      const distFromRiver = x > coastX - 1 && x < 41 ? Math.abs(z - riverZ) : 99;
 
       const n = fbm2D(x, z, seed);
       const ridgeN = fbm2D(x * 1.15 + 11, z * 1.15 + 23, seed + 7);
       const fertileN = fbm2D(x * 0.85 + 18, z * 0.85 - 12, seed + 13);
 
-      // Smooth peripheral mountains along North, South, and far NE/SE corners, keeping East highway open
+      const inNeighborPlateau = x >= 21 && x <= 43 && z >= 4 && z <= 12;
+      const inBorderCorridor = x === 34 && z >= 13 && z <= 18;
+
+      // Smooth peripheral mountains along North edge (including z<=3 behind Valmont), wide South alpine ridge & East ridge
       const highwayCorridor = x >= GRID_SIZE - 11 && z >= 21 && z <= 27;
-      const edgeNorth = smoothstep(7.5, 0.5, z);
-      const edgeSouth = smoothstep(GRID_SIZE - 8.5, GRID_SIZE - 1.5, z);
-      const edgeEast = smoothstep(GRID_SIZE - 6.5, GRID_SIZE - 0.5, x) * (highwayCorridor ? 0 : 0.7);
-      const seaFade = smoothstep(-2.0, 5.5, distFromCoast); // Suppress mountains right inside the western sea
+      const edgeNorth = inNeighborPlateau ? 0 : smoothstep(4.6, 0.2, z);
+      const edgeSouth = smoothstep(GRID_SIZE - 9.8, GRID_SIZE - 2.0, z);
+      const edgeEast =
+        smoothstep(GRID_SIZE - 5.5, GRID_SIZE - 0.5, x) * (highwayCorridor || inNeighborPlateau ? 0 : 0.78);
+      const seaFade = smoothstep(-2.0, 5.5, distFromCoast);
       const mountainMask = Math.max(edgeNorth, edgeSouth, edgeEast) * seaFade;
 
-      // Base continuous elevation without stair-step quantization
       let elevation = 0.18 + n * 0.52;
 
-      // Smooth coastal shelf & sea bed slope
       if (distFromCoast < 2.2) {
         const seaT = smoothstep(2.2, -7.0, distFromCoast);
         const shallowShelf = -0.15 - seaT * 2.25 + (n - 0.5) * 0.18;
@@ -180,28 +226,32 @@ export function generateTerrainGrid(seed: number): TileData[][] {
         elevation = shallowShelf * (1 - coastalSlope) + elevation * coastalSlope;
       }
 
-      // Carve smooth river estuary into the bay
-      if (distFromRiver < 2.6 && distFromCoast > -1.0) {
-        const riverDepth = smoothstep(2.6, 0.0, distFromRiver);
+      if (distFromRiver < 2.4 && distFromCoast > -1.0) {
+        const riverDepth = smoothstep(2.4, 0.0, distFromRiver);
         elevation -= riverDepth * 0.85;
       }
 
-      // Add smooth hills and alpine peaks
       if (mountainMask > 0.02) {
-        elevation += mountainMask * (2.15 + ridgeN * 1.75);
-      } else if (n > 0.68 && distFromCoast > 4.0 && !highwayCorridor) {
+        elevation += mountainMask * (2.25 + ridgeN * 1.85);
+      } else if (n > 0.68 && distFromCoast > 4.0 && !highwayCorridor && !inNeighborPlateau) {
         elevation += (n - 0.68) * 2.4;
       }
 
-      // Keep East highway corridor smoothly graded
+      if (inNeighborPlateau) {
+        elevation = 0.34 + n * 0.28;
+      }
+
       if (highwayCorridor) {
         const hwBlend = smoothstep(GRID_SIZE - 11, GRID_SIZE - 7, x) * (1 - Math.abs(z - 24) / 4);
         elevation = elevation * (1 - hwBlend) + 0.34 * hwBlend;
       }
 
+      if (inBorderCorridor && distFromRiver >= 1.8) {
+        elevation = Math.max(0.28, elevation);
+      }
+
       elevation = Number(elevation.toFixed(2));
 
-      // Derive TerrainType from continuous elevation & resource masks
       const inMetal =
         elevation >= 0.18 &&
         metalCenters.some((mc) => Math.hypot(x - mc.cx, z - mc.cz) <= mc.r);
@@ -230,6 +280,7 @@ export function generateTerrainGrid(seed: number): TileData[][] {
       const isForest =
         (terrain === 'grass' || terrain === 'hill' || (terrain === 'mountain' && elevation < 2.25)) &&
         !highwayCorridor &&
+        !inNeighborPlateau &&
         rand() > (terrain === 'hill' ? 0.48 : terrain === 'mountain' ? 0.66 : 0.74);
 
       if (isForest) {
@@ -250,6 +301,9 @@ export function generateTerrainGrid(seed: number): TileData[][] {
         maxMetalStock,
         forestStock,
         building: 'none',
+        hasRail: false,
+        owner: isNeighborTerritoryCoord(x, z) ? 'neighbor' : 'player',
+        isBorder: isBorderStripCoord(x, z),
         hasBusStop: false,
         busLineId: 0,
         level: 1,
@@ -266,6 +320,7 @@ export function generateTerrainGrid(seed: number): TileData[][] {
         wasteLevel: 0,
         hasGoods: true,
         busCoverage: 0,
+        railCoverage: 0,
         landValue:
           terrain === 'sand'
             ? 68
@@ -279,6 +334,8 @@ export function generateTerrainGrid(seed: number): TileData[][] {
         serviceCoverage: 0,
         crimeLevel: 6,
         hasTrafficking: false,
+        crimeType: 'none',
+        crimeTimer: 0,
         hasProtest: false,
         patrolAssigned: false,
         policeCoverage: 0,
@@ -305,6 +362,92 @@ export function generateTerrainGrid(seed: number): TileData[][] {
   return grid;
 }
 
+export function applyNeighborStarterTown(grid: TileData[][]): void {
+  const setNeighborTile = (
+    x: number,
+    z: number,
+    building: BuildingType,
+    level = 1,
+    rotation = 0,
+    withRail = false,
+  ) => {
+    const t = grid[x]?.[z];
+    if (!t || t.owner !== 'neighbor') return;
+    t.hasTree = false;
+    t.building = building;
+    t.hasRail =
+      withRail || building === 'rail' || building === 'train_station' || building === 'freight_station';
+    t.level = level;
+    t.rotation = rotation;
+    t.active = true;
+    t.localBudget = 100;
+    if (building === 'residential') {
+      t.maxOccupants = Math.round(8 * Math.pow(1.96, level - 1));
+      t.occupants = Math.round(t.maxOccupants * 0.9);
+    } else if (building === 'commercial' || building === 'industrial') {
+      t.maxOccupants = Math.round(10 * Math.pow(1.74, level - 1));
+      t.occupants = Math.round(t.maxOccupants * 0.85);
+    } else {
+      t.maxOccupants = 0;
+      t.occupants = 0;
+    }
+  };
+
+  // Valmont Avenue & Cross Street
+  for (let z = 4; z <= 12; z++) {
+    setNeighborTile(34, z, 'road', 1, 0, z >= 8 && z <= 12);
+  }
+  for (let x = 26; x <= 42; x++) {
+    setNeighborTile(x, 8, 'road');
+  }
+  for (let x = 28; x <= 40; x++) {
+    setNeighborTile(x, 4, 'road');
+  }
+
+  // Border Rail Corridor entering Valmont Station at [36, 9]
+  for (let z = 9; z <= 12; z++) {
+    setNeighborTile(36, z, 'rail', 1, 0, true);
+  }
+  setNeighborTile(36, 9, 'train_station', 1, 0, true);
+
+  // Border Customs Gate Bridge across river/border at x = 34 (Road) & x = 36 (Rail border stub)
+  for (let z = 13; z <= 16; z++) {
+    const bt = grid[34]?.[z];
+    if (bt) {
+      bt.hasTree = false;
+      bt.building = 'road';
+      bt.hasRail = false;
+      bt.active = true;
+    }
+  }
+  const borderRailStub = grid[36]?.[13];
+  if (borderRailStub) {
+    borderRailStub.hasTree = false;
+    borderRailStub.building = 'rail';
+    borderRailStub.hasRail = true;
+    borderRailStub.active = true;
+  }
+
+  // Residential, Commercial & Industrial quarters of Valmont-sur-Mer
+  setNeighborTile(30, 6, 'residential', 2, 0);
+  setNeighborTile(31, 6, 'residential', 3, 0);
+  setNeighborTile(32, 6, 'residential', 2, 0);
+  setNeighborTile(30, 5, 'residential', 2, 2);
+  setNeighborTile(31, 5, 'residential', 2, 2);
+  setNeighborTile(35, 6, 'commercial', 3, 2);
+  setNeighborTile(37, 6, 'commercial', 2, 2);
+  setNeighborTile(38, 6, 'commercial', 2, 0);
+  setNeighborTile(39, 9, 'industrial', 2, 0);
+  setNeighborTile(40, 9, 'industrial', 2, 0);
+
+  // Valmont Services, Power, Water & Defense
+  setNeighborTile(28, 6, 'power_solar', 1, 0);
+  setNeighborTile(27, 6, 'water_tower', 1, 0);
+  setNeighborTile(33, 6, 'police_hq', 1, 0);
+  setNeighborTile(32, 10, 'park', 1, 0);
+  setNeighborTile(41, 6, 'luxury_hotel', 1, 0);
+}
+
 export function applyStarterTown(grid: TileData[][]): void {
   const setTile = (
     x: number,
@@ -315,9 +458,10 @@ export function applyStarterTown(grid: TileData[][]): void {
     hasBusStop = false,
   ) => {
     const t = grid[x]?.[z];
-    if (!t || (t.elevation < 0 && building !== 'road')) return;
+    if (!t || t.owner === 'neighbor' || (t.elevation < 0 && building !== 'road')) return;
     t.hasTree = false;
     t.building = building;
+    t.hasRail = building === 'rail' || building === 'train_station' || building === 'freight_station';
     t.hasBusStop = building === 'road' && hasBusStop;
     t.level = level;
     t.rotation = rotation;
@@ -347,9 +491,9 @@ export function applyStarterTown(grid: TileData[][]): void {
     const bus = x === 34 || x === 24;
     setTile(x, 24, 'road', 1, 0, bus);
   }
-  for (let z = 19; z <= 30; z++) {
+  for (let z = 17; z <= 30; z++) {
     setTile(34, z, 'road');
-    setTile(28, z, 'road');
+    if (z >= 19) setTile(28, z, 'road');
   }
   for (let x = 23; x <= 37; x++) {
     setTile(x, 19, 'road');

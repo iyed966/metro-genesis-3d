@@ -10,6 +10,7 @@ import {
   GANG_PACT_SIGNING_BONUS,
   GRID_SIZE,
   MayorState,
+  NeighborCityState,
   OverlayMode,
   PoliciesState,
   SavePayload,
@@ -18,22 +19,40 @@ import {
   ToolId,
 } from './types/game';
 import {
+  applyNeighborStarterTown,
   applyStarterTown,
   createDefaultPolicies,
   createInitialMayor,
   createInitialMetrics,
+  createInitialNeighborState,
   generateTerrainGrid,
 } from './engine/mapGenerator';
 import {
   applyTerraform,
+  canExpandFacility,
   canPlaceBuilding,
   canPlaceBusStop,
+  demolishBuilding,
+  expandFacility,
+  getAnchorTile,
+  getFacilityExpandCost,
   getMaxOccupants,
   getPlacementCost,
+  getRenovationCost,
   getUpgradeCost,
   isDrivable,
+  placeBuilding,
+  renovateFacility,
   runSimulationTick,
 } from './engine/simulation';
+import {
+  applyDiplomaticCooperation,
+  applyDiplomaticSanctions,
+  computeTakeoverAssessment,
+  launchCounterIntelligence,
+  launchMilitaryTakeover,
+  resolveUltimatum,
+} from './engine/neighborAi';
 import {
   generateContextualChirp,
   LOAN_CATALOG,
@@ -43,32 +62,36 @@ import {
 import { formatMillions } from './utils/format';
 import { CameraControlApi, CameraViewInfo, CityViewport } from './components/CityViewport';
 import { TopBar } from './components/TopBar';
-import { BottomDock } from './components/BottomDock';
+import { LeftToolDock } from './components/LeftToolDock';
 import { NavCornerWidget } from './components/NavCornerWidget';
 import { TileInspector } from './components/TileInspector';
 import { ChirperFeed } from './components/ChirperFeed';
 import { MairieModal } from './components/MairieModal';
+import { DiplomacyModal } from './components/DiplomacyModal';
 import { ElectionModal } from './components/ElectionModal';
 import { SaveLoadModal } from './components/SaveLoadModal';
 
-const LOCAL_STORAGE_KEY = 'metro_genesis_3d_littoral_v5';
+const LOCAL_STORAGE_KEY = 'metro_genesis_3d_littoral_v6';
 
 function buildInitialWorld(withStarterTown: boolean, seed = 4219) {
   const grid = generateTerrainGrid(seed);
+  applyNeighborStarterTown(grid);
   if (withStarterTown) {
     applyStarterTown(grid);
   }
   const metrics = createInitialMetrics(150.0);
   const policies = createDefaultPolicies();
   const mayor = createInitialMayor(metrics);
-  runSimulationTick(grid, metrics, policies, mayor, false);
-  const initialChirp = generateContextualChirp(grid, metrics, policies, mayor, []);
+  const neighbor = createInitialNeighborState();
+  runSimulationTick(grid, metrics, policies, mayor, false, neighbor);
+  const initialChirp = generateContextualChirp(grid, metrics, policies, mayor, [], neighbor);
   return {
     seed,
     grid,
     metrics,
     policies,
     mayor,
+    neighbor,
     chirps: initialChirp ? [initialChirp] : [],
   };
 }
@@ -81,6 +104,7 @@ export default function App() {
   const metricsRef = useRef<CityMetrics>(initialWorld.current.metrics);
   const policiesRef = useRef<PoliciesState>(initialWorld.current.policies);
   const mayorRef = useRef<MayorState>(initialWorld.current.mayor);
+  const neighborRef = useRef<NeighborCityState>(initialWorld.current.neighbor);
   const cameraControlRef = useRef<CameraControlApi | null>(null);
 
   const [metricsView, setMetricsView] = useState<CityMetrics>(() => ({
@@ -94,6 +118,9 @@ export default function App() {
     ...initialWorld.current.mayor,
     loans: [...initialWorld.current.mayor.loans],
   }));
+  const [neighborView, setNeighborView] = useState<NeighborCityState>(() => ({
+    ...initialWorld.current.neighbor,
+  }));
   const [chirps, setChirps] = useState<ChirpMessage[]>(initialWorld.current.chirps);
 
   const [activeTool, setActiveTool] = useState<ToolId>('select');
@@ -101,9 +128,12 @@ export default function App() {
   const [simSpeed, setSimSpeed] = useState<SimSpeed>(1);
   const [selectedCoord, setSelectedCoord] = useState<{ x: number; z: number } | null>(null);
   const [hoveredTile, setHoveredTile] = useState<TileData | null>(null);
+  const [hoverValidation, setHoverValidation] = useState<string | null>(null);
   const [cameraInfo, setCameraInfo] = useState<CameraViewInfo>({ x: 22, z: 2, yaw: 0 });
+  const [leftDockCollapsed, setLeftDockCollapsed] = useState(false);
 
   const [mairieOpen, setMairieOpen] = useState(false);
+  const [diplomacyOpen, setDiplomacyOpen] = useState(false);
   const [saveLoadOpen, setSaveLoadOpen] = useState(false);
   const [hasLocalSave, setHasLocalSave] = useState<boolean>(() => {
     try {
@@ -138,6 +168,7 @@ export default function App() {
         ? { ...mayorRef.current.pendingElection }
         : null,
     });
+    setNeighborView({ ...neighborRef.current });
   }, []);
 
   const electionActive = Boolean(mayorView.pendingElection);
@@ -147,12 +178,13 @@ export default function App() {
     if (simSpeed === 0 || electionActive) return;
     const intervalMs = Math.round(1000 / simSpeed);
     const timer = window.setInterval(() => {
-      const { dayChanged } = runSimulationTick(
+      const { dayChanged, battleEnded, harassmentEvent } = runSimulationTick(
         gridRef.current,
         metricsRef.current,
         policiesRef.current,
         mayorRef.current,
         true,
+        neighborRef.current,
       );
       const { promiseJustFulfilled } = updateMayorState(
         mayorRef.current,
@@ -163,6 +195,16 @@ export default function App() {
 
       if (promiseJustFulfilled) {
         showToast('Promesse électorale accomplie ! +12% popularité');
+      }
+      if (battleEnded === 'victory') {
+        showToast('Victoire ! Valmont-sur-Mer est annexée à votre métropole !');
+        setSelectedCoord(null);
+        setSceneRevision((r) => r + 1);
+      } else if (battleEnded === 'defeat') {
+        showToast('Assaut repoussé : -26 M€ de réparations & blocus frontalier !');
+        setSceneRevision((r) => r + 1);
+      } else if (harassmentEvent) {
+        showToast(harassmentEvent);
       }
 
       syncSnapshots();
@@ -190,6 +232,7 @@ export default function App() {
             policiesRef.current,
             mayorRef.current,
             lastTexts,
+            neighborRef.current,
           );
           if (!nextMsg) return prev;
           return [nextMsg, ...prev].slice(0, 18);
@@ -213,14 +256,19 @@ export default function App() {
       const k = e.key.toLowerCase();
       if (e.key === 'Escape') {
         if (mairieOpen) setMairieOpen(false);
+        else if (diplomacyOpen) setDiplomacyOpen(false);
         else if (saveLoadOpen) setSaveLoadOpen(false);
         else if (activeTool !== 'select') setActiveTool('select');
         else setSelectedCoord(null);
       } else if (e.code === 'Space') {
         e.preventDefault();
         setSimSpeed((prev) => (prev === 0 ? 1 : 0));
-      } else if (e.key === '1') setActiveTool('road');
+      } else if (k === 'u') setLeftDockCollapsed((c) => !c);
+      else if (e.key === '1') setActiveTool('road');
       else if (k === 'n') setActiveTool('bus_stop');
+      else if (k === 'f') setActiveTool('rail');
+      else if (k === 'y') setActiveTool('train_station');
+      else if (k === 'j') setActiveTool('freight_station');
       else if (e.key === '2') setActiveTool('residential');
       else if (e.key === '3') setActiveTool('commercial');
       else if (e.key === '4') setActiveTool('industrial');
@@ -237,6 +285,7 @@ export default function App() {
       else if (k === 'k') setActiveTool('monument');
       else if (k === 'h') setActiveTool('luxury_hotel');
       else if (k === 'v') setActiveTool('scenic_park');
+      else if (k === 'c') setActiveTool('amusement_park');
       else if (k === 'g') setActiveTool('police_hq');
       else if (k === 'o') setActiveTool('waste');
       else if (k === 'x') setActiveTool('terraform_dig');
@@ -246,7 +295,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTool, mairieOpen, saveLoadOpen]);
+  }, [activeTool, mairieOpen, diplomacyOpen, saveLoadOpen]);
 
   const handleTileAction = useCallback(
     (x: number, z: number, isDrag: boolean) => {
@@ -255,7 +304,10 @@ export default function App() {
       if (!tile) return;
 
       if (activeTool === 'select') {
-        if (!isDrag) setSelectedCoord({ x, z });
+        if (!isDrag) {
+          const anchor = getAnchorTile(grid, tile);
+          setSelectedCoord({ x: anchor.x, z: anchor.z });
+        }
         return;
       }
 
@@ -268,7 +320,14 @@ export default function App() {
         }
         metricsRef.current.treasury = Number((metricsRef.current.treasury - BUS_STOP_COST).toFixed(2));
         tile.hasBusStop = true;
-        runSimulationTick(grid, metricsRef.current, policiesRef.current, mayorRef.current, false);
+        runSimulationTick(
+          grid,
+          metricsRef.current,
+          policiesRef.current,
+          mayorRef.current,
+          false,
+          neighborRef.current,
+        );
         syncSnapshots();
         setTileRevision((r) => r + 1);
         showToast(
@@ -302,13 +361,24 @@ export default function App() {
         } else {
           showToast(`Terraforming effectué (-${formatMillions(res.cost)})`);
         }
-        runSimulationTick(grid, metricsRef.current, policiesRef.current, mayorRef.current, false);
+        runSimulationTick(
+          grid,
+          metricsRef.current,
+          policiesRef.current,
+          mayorRef.current,
+          false,
+          neighborRef.current,
+        );
         syncSnapshots();
         setTileRevision((r) => r + 1);
         return;
       }
 
       if (activeTool === 'bulldoze') {
+        if (tile.owner === 'neighbor') {
+          if (!isDrag) showToast('Territoire voisin protégé (annexez Valmont d’abord)');
+          return;
+        }
         if (tile.building === 'highway') {
           if (!isDrag) showToast("L'autoroute régionale ne peut pas être détruite");
           return;
@@ -318,7 +388,14 @@ export default function App() {
           tile.busLineId = 0;
           const refundStop = Number((BUS_STOP_COST * 0.5).toFixed(2));
           metricsRef.current.treasury = Number((metricsRef.current.treasury + refundStop).toFixed(2));
-          runSimulationTick(grid, metricsRef.current, policiesRef.current, mayorRef.current, false);
+          runSimulationTick(
+            grid,
+            metricsRef.current,
+            policiesRef.current,
+            mayorRef.current,
+            false,
+            neighborRef.current,
+          );
           syncSnapshots();
           setTileRevision((r) => r + 1);
           showToast(`Arrêt de bus retiré (+${formatMillions(refundStop)})`);
@@ -331,27 +408,38 @@ export default function App() {
           }
           return;
         }
-        const refund = Number((BUILDING_DEFS[tile.building].cost * 0.5).toFixed(2));
+        const hadLevelCrossing = tile.building === 'road' && Boolean(tile.hasRail);
+        const targetAnchor = getAnchorTile(grid, tile);
+        const targetBuilding = targetAnchor.building;
+        const { refund, anchorX, anchorZ } = demolishBuilding(grid, tile);
         metricsRef.current.treasury = Number((metricsRef.current.treasury + refund).toFixed(2));
-        tile.building = 'none';
-        tile.hasBusStop = false;
-        tile.busLineId = 0;
-        tile.level = 1;
-        tile.upgradeProgress = 0;
-        tile.occupants = 0;
-        tile.maxOccupants = 0;
-        tile.wasteLevel = 0;
-        tile.active = true;
-        tile.localBudget = 100;
-        tile.hasTrafficking = false;
-        tile.hasProtest = false;
-        tile.alerts = [];
 
-        if (selectedCoord && selectedCoord.x === x && selectedCoord.z === z) {
+        if (!isDrag) {
+          if (hadLevelCrossing) {
+            showToast(`Passage à niveau retiré (+${formatMillions(refund)})`);
+          } else if (
+            targetBuilding === 'seaport' ||
+            targetBuilding === 'airport' ||
+            targetBuilding === 'amusement_park' ||
+            targetBuilding === 'water_park' ||
+            targetBuilding === 'ski_resort'
+          ) {
+            showToast(`${BUILDING_DEFS[targetBuilding].name} démoli (+${formatMillions(refund)})`);
+          }
+        }
+
+        if (!hadLevelCrossing && selectedCoord && selectedCoord.x === anchorX && selectedCoord.z === anchorZ) {
           setSelectedCoord(null);
         }
 
-        runSimulationTick(grid, metricsRef.current, policiesRef.current, mayorRef.current, false);
+        runSimulationTick(
+          grid,
+          metricsRef.current,
+          policiesRef.current,
+          mayorRef.current,
+          false,
+          neighborRef.current,
+        );
         syncSnapshots();
         setTileRevision((r) => r + 1);
         return;
@@ -367,23 +455,30 @@ export default function App() {
       const cost = getPlacementCost(bType, tile);
       metricsRef.current.treasury = Number((metricsRef.current.treasury - cost).toFixed(2));
       const wasWater = tile.elevation < 0;
-      tile.building = bType;
-      tile.hasBusStop = false;
-      tile.busLineId = 0;
-      tile.level = 1;
-      tile.upgradeProgress = 0;
-      tile.hasTree = false;
-      tile.rotation = 0;
-      tile.wasteLevel = 0;
-      tile.active = true;
-      tile.localBudget = 100;
+      const wasRoad = tile.building === 'road';
+      const wasRail = tile.building === 'rail';
+      placeBuilding(grid, tile, bType);
 
       if (bType === 'road' && wasWater && !isDrag) {
         showToast('Pont routier construit au-dessus de l’eau (-1,5 M€)');
+      } else if ((bType === 'road' && wasRail) || (bType === 'rail' && wasRoad)) {
+        if (!isDrag) showToast('Passage à niveau ferroviaire créé !');
+      } else if (bType === 'rail' && wasWater && !isDrag) {
+        showToast('Pont ferroviaire construit (-2,2 M€)');
       } else if (bType === 'seaport') {
-        showToast('Port Maritime inauguré ! Les navires cargos arrivent.');
+        showToast('Port Maritime (4×3) inauguré ! Les navires cargos arrivent.');
       } else if (bType === 'airport') {
-        showToast('Aéroport International inauguré ! Rotation aérienne lancée.');
+        showToast('Aéroport International (6×4) inauguré ! Rotation aérienne lancée.');
+      } else if (bType === 'amusement_park') {
+        showToast("Parc d'Attractions (4×4) inauguré ! La Grande Roue tourne.");
+      } else if (bType === 'water_park') {
+        showToast('Parc Aquatique (4×3) inauguré ! Bassins et toboggans ouverts.');
+      } else if (bType === 'ski_resort') {
+        showToast('Station de Ski (4×4) inaugurée en montagne ! Les télécabines démarrent.');
+      } else if (bType === 'train_station') {
+        showToast('Gare Voyageurs construite ! Reliez au moins 2 gares par rail.');
+      } else if (bType === 'freight_station') {
+        showToast('Gare de Fret inaugurée ! Booste usines et échanges frontaliers.');
       }
 
       if (
@@ -392,26 +487,44 @@ export default function App() {
         bType === 'industrial' ||
         bType === 'metal_mine' ||
         bType === 'hightech_factory' ||
+        bType === 'train_station' ||
+        bType === 'freight_station' ||
         bType === 'seaport' ||
         bType === 'airport' ||
+        bType === 'amusement_park' ||
+        bType === 'water_park' ||
+        bType === 'ski_resort' ||
         bType === 'luxury_hotel' ||
         bType === 'monument'
       ) {
-        tile.maxOccupants = getMaxOccupants(bType, 1);
+        tile.maxOccupants = getMaxOccupants(bType, 1, 1);
         tile.occupants =
           bType === 'metal_mine' || bType === 'hightech_factory'
             ? 14
-            : bType === 'seaport' || bType === 'airport'
-              ? 22
-              : bType === 'luxury_hotel' || bType === 'monument'
-                ? 12
-                : 2;
-      } else {
+            : bType === 'train_station' || bType === 'freight_station'
+              ? 12
+              : bType === 'seaport' ||
+                  bType === 'airport' ||
+                  bType === 'amusement_park' ||
+                  bType === 'water_park' ||
+                  bType === 'ski_resort'
+                ? 28
+                : bType === 'luxury_hotel' || bType === 'monument'
+                  ? 12
+                  : 2;
+      } else if (bType !== 'road') {
         tile.maxOccupants = 0;
         tile.occupants = 0;
       }
 
-      runSimulationTick(grid, metricsRef.current, policiesRef.current, mayorRef.current, false);
+      runSimulationTick(
+        grid,
+        metricsRef.current,
+        policiesRef.current,
+        mayorRef.current,
+        false,
+        neighborRef.current,
+      );
       syncSnapshots();
       setTileRevision((r) => r + 1);
     },
@@ -421,7 +534,7 @@ export default function App() {
   const handleManualUpgrade = useCallback(
     (x: number, z: number) => {
       const tile = gridRef.current[x]?.[z];
-      if (!tile) return;
+      if (!tile || tile.owner === 'neighbor') return;
       if (
         tile.building !== 'residential' &&
         tile.building !== 'commercial' &&
@@ -447,6 +560,7 @@ export default function App() {
         policiesRef.current,
         mayorRef.current,
         false,
+        neighborRef.current,
       );
       syncSnapshots();
       setTileRevision((r) => r + 1);
@@ -456,15 +570,110 @@ export default function App() {
 
   const handleRotateTile = useCallback((x: number, z: number) => {
     const tile = gridRef.current[x]?.[z];
-    if (!tile || tile.building === 'none' || isDrivable(tile.building)) return;
+    if (
+      !tile ||
+      tile.owner === 'neighbor' ||
+      tile.building === 'none' ||
+      isDrivable(tile.building) ||
+      tile.building === 'rail' ||
+      tile.building === 'seaport' ||
+      tile.building === 'airport' ||
+      tile.building === 'amusement_park' ||
+      tile.building === 'water_park' ||
+      tile.building === 'ski_resort'
+    ) {
+      return;
+    }
     tile.rotation = (tile.rotation + 1) % 4;
     setTileRevision((r) => r + 1);
   }, []);
 
+  const handleExpandFacility = useCallback(
+    (x: number, z: number) => {
+      const grid = gridRef.current;
+      const tile = grid[x]?.[z];
+      if (!tile || tile.owner === 'neighbor') return;
+      const anchor = getAnchorTile(grid, tile);
+      const check = canExpandFacility(grid, anchor, metricsRef.current.treasury);
+      if (!check.ok) {
+        if (check.reason) showToast(check.reason);
+        return;
+      }
+      const cost = getFacilityExpandCost(anchor.building);
+      const res = expandFacility(grid, anchor);
+      if (!res.ok) return;
+
+      metricsRef.current.treasury = Number((metricsRef.current.treasury - cost).toFixed(2));
+      setSelectedCoord({ x: res.newAnchorX, z: res.newAnchorZ });
+      const labelMap: Record<string, string> = {
+        airport: `Aéroport agrandi (${res.w}×${res.d}) : 2e piste parallèle construite (-${formatMillions(cost)})`,
+        seaport: `Port Maritime agrandi (${res.w}×${res.d}) : nouveau quai opérationnel (-${formatMillions(cost)})`,
+        amusement_park: `Parc d'Attractions agrandi (${res.w}×${res.d}) (-${formatMillions(cost)})`,
+        water_park: `Parc Aquatique agrandi (${res.w}×${res.d}) (-${formatMillions(cost)})`,
+        ski_resort: `Station de Ski agrandie (${res.w}×${res.d}) (-${formatMillions(cost)})`,
+      };
+      showToast(labelMap[anchor.building] ?? `Complexe agrandi (${res.w}×${res.d})`);
+      runSimulationTick(
+        grid,
+        metricsRef.current,
+        policiesRef.current,
+        mayorRef.current,
+        false,
+        neighborRef.current,
+      );
+      syncSnapshots();
+      setTileRevision((r) => r + 1);
+    },
+    [showToast, syncSnapshots],
+  );
+
+  const handleRenovateFacility = useCallback(
+    (x: number, z: number) => {
+      const grid = gridRef.current;
+      const tile = grid[x]?.[z];
+      if (!tile || tile.owner === 'neighbor') return;
+      const anchor = getAnchorTile(grid, tile);
+      if (
+        anchor.building !== 'seaport' &&
+        anchor.building !== 'airport' &&
+        anchor.building !== 'amusement_park' &&
+        anchor.building !== 'water_park' &&
+        anchor.building !== 'ski_resort'
+      ) {
+        return;
+      }
+      if (anchor.level >= 3) return;
+      const cost = getRenovationCost(anchor.building, anchor.level);
+      if (metricsRef.current.treasury < cost) {
+        showToast(`Fonds insuffisants (${formatMillions(cost)} requis)`);
+        return;
+      }
+      if (!renovateFacility(grid, anchor)) return;
+
+      metricsRef.current.treasury = Number((metricsRef.current.treasury - cost).toFixed(2));
+      showToast(
+        anchor.building === 'seaport' && anchor.level >= 3
+          ? `Port rénové Niv. 3 : Terminal Croisière inauguré (-${formatMillions(cost)})`
+          : `${BUILDING_DEFS[anchor.building].name} rénové au Niv. ${anchor.level} (-${formatMillions(cost)})`,
+      );
+      runSimulationTick(
+        grid,
+        metricsRef.current,
+        policiesRef.current,
+        mayorRef.current,
+        false,
+        neighborRef.current,
+      );
+      syncSnapshots();
+      setTileRevision((r) => r + 1);
+    },
+    [showToast, syncSnapshots],
+  );
+
   const handleToggleBusStop = useCallback(
     (x: number, z: number) => {
       const tile = gridRef.current[x]?.[z];
-      if (!tile || tile.building !== 'road') return;
+      if (!tile || tile.owner === 'neighbor' || tile.building !== 'road') return;
       if (tile.hasBusStop) {
         tile.hasBusStop = false;
         tile.busLineId = 0;
@@ -489,6 +698,7 @@ export default function App() {
         policiesRef.current,
         mayorRef.current,
         false,
+        neighborRef.current,
       );
       syncSnapshots();
       setTileRevision((r) => r + 1);
@@ -499,7 +709,7 @@ export default function App() {
   const handleTogglePatrol = useCallback(
     (x: number, z: number) => {
       const tile = gridRef.current[x]?.[z];
-      if (!tile || (tile.elevation < 0 && tile.building !== 'road')) return;
+      if (!tile || tile.owner === 'neighbor' || (tile.elevation < 0 && tile.building !== 'road')) return;
       tile.patrolAssigned = !tile.patrolAssigned;
       showToast(
         tile.patrolAssigned
@@ -512,6 +722,7 @@ export default function App() {
         policiesRef.current,
         mayorRef.current,
         false,
+        neighborRef.current,
       );
       syncSnapshots();
       setTileRevision((r) => r + 1);
@@ -522,7 +733,8 @@ export default function App() {
   const handleToggleActive = useCallback(
     (x: number, z: number) => {
       const tile = gridRef.current[x]?.[z];
-      if (!tile || tile.building === 'none' || tile.building === 'highway') return;
+      if (!tile || tile.owner === 'neighbor' || tile.building === 'none' || tile.building === 'highway')
+        return;
       tile.active = tile.active === false ? true : false;
       showToast(
         tile.active
@@ -535,6 +747,7 @@ export default function App() {
         policiesRef.current,
         mayorRef.current,
         false,
+        neighborRef.current,
       );
       syncSnapshots();
       setTileRevision((r) => r + 1);
@@ -545,7 +758,7 @@ export default function App() {
   const handleChangeLocalBudget = useCallback(
     (x: number, z: number, budget: number) => {
       const tile = gridRef.current[x]?.[z];
-      if (!tile || tile.building === 'none') return;
+      if (!tile || tile.owner === 'neighbor' || tile.building === 'none') return;
       tile.localBudget = Math.max(50, Math.min(150, budget));
       runSimulationTick(
         gridRef.current,
@@ -553,6 +766,7 @@ export default function App() {
         policiesRef.current,
         mayorRef.current,
         false,
+        neighborRef.current,
       );
       syncSnapshots();
       setTileRevision((r) => r + 1);
@@ -563,22 +777,13 @@ export default function App() {
   const handleDemolishSelected = useCallback(
     (x: number, z: number) => {
       const tile = gridRef.current[x]?.[z];
-      if (!tile || tile.building === 'none' || tile.building === 'highway') return;
-      const refund = Number((BUILDING_DEFS[tile.building].cost * 0.5).toFixed(2));
+      if (!tile || tile.owner === 'neighbor' || tile.building === 'none' || tile.building === 'highway')
+        return;
+      const hadRailCrossing = tile.building === 'road' && Boolean(tile.hasRail);
+      const { refund } = demolishBuilding(gridRef.current, tile);
       metricsRef.current.treasury = Number((metricsRef.current.treasury + refund).toFixed(2));
-      tile.building = 'none';
-      tile.hasBusStop = false;
-      tile.busLineId = 0;
-      tile.level = 1;
-      tile.upgradeProgress = 0;
-      tile.occupants = 0;
-      tile.maxOccupants = 0;
-      tile.active = true;
-      tile.localBudget = 100;
-      tile.hasTrafficking = false;
-      tile.hasProtest = false;
-      tile.alerts = [];
-      setSelectedCoord(null);
+      if (!hadRailCrossing) setSelectedCoord(null);
+      else showToast(`Passage à niveau retiré (+${formatMillions(refund)})`);
 
       runSimulationTick(
         gridRef.current,
@@ -586,18 +791,26 @@ export default function App() {
         policiesRef.current,
         mayorRef.current,
         false,
+        neighborRef.current,
       );
       syncSnapshots();
       setTileRevision((r) => r + 1);
     },
-    [syncSnapshots],
+    [showToast, syncSnapshots],
   );
 
   const handleUpdatePolicies = useCallback(
     (next: PoliciesState) => {
       policiesRef.current = next;
       setPoliciesView(next);
-      runSimulationTick(gridRef.current, metricsRef.current, next, mayorRef.current, false);
+      runSimulationTick(
+        gridRef.current,
+        metricsRef.current,
+        next,
+        mayorRef.current,
+        false,
+        neighborRef.current,
+      );
       syncSnapshots();
       setTileRevision((r) => r + 1);
     },
@@ -631,6 +844,7 @@ export default function App() {
       nextPolicies,
       mayorRef.current,
       false,
+      neighborRef.current,
     );
     syncSnapshots();
     setTileRevision((r) => r + 1);
@@ -660,6 +874,7 @@ export default function App() {
       policiesRef.current,
       mayorRef.current,
       false,
+      neighborRef.current,
     );
     syncSnapshots();
     showToast(`Emprunt accordé : +${formatMillions(spec.principal)}`);
@@ -682,9 +897,113 @@ export default function App() {
       policiesRef.current,
       mayorRef.current,
       false,
+      neighborRef.current,
     );
     syncSnapshots();
     showToast('Emprunt soldé intégralement');
+  };
+
+  const handleCooperateNeighbor = () => {
+    const res = applyDiplomaticCooperation(neighborRef.current, metricsRef.current);
+    if (!res.ok) {
+      if (res.reason) showToast(res.reason);
+      return;
+    }
+    runSimulationTick(
+      gridRef.current,
+      metricsRef.current,
+      policiesRef.current,
+      mayorRef.current,
+      false,
+      neighborRef.current,
+    );
+    syncSnapshots();
+    showToast('Accord commercial signé avec Valmont-sur-Mer (-6,0 M€)');
+  };
+
+  const handleSanctionsNeighbor = () => {
+    const res = applyDiplomaticSanctions(neighborRef.current);
+    if (!res.ok) {
+      if (res.reason) showToast(res.reason);
+      return;
+    }
+    runSimulationTick(
+      gridRef.current,
+      metricsRef.current,
+      policiesRef.current,
+      mayorRef.current,
+      false,
+      neighborRef.current,
+    );
+    syncSnapshots();
+    showToast('Sanctions et blocus appliqués à la frontière de Valmont');
+  };
+
+  const handleLaunchTakeover = () => {
+    const res = launchMilitaryTakeover(
+      gridRef.current,
+      metricsRef.current,
+      policiesRef.current,
+      neighborRef.current,
+    );
+    if (!res.ok) {
+      if (res.reason) showToast(res.reason);
+      return;
+    }
+    runSimulationTick(
+      gridRef.current,
+      metricsRef.current,
+      policiesRef.current,
+      mayorRef.current,
+      false,
+      neighborRef.current,
+    );
+    syncSnapshots();
+    setSceneRevision((r) => r + 1);
+    setDiplomacyOpen(false);
+    cameraControlRef.current?.jumpTo(36, -44);
+    showToast('Assaut blindé lancé à la frontière de Valmont-sur-Mer !');
+  };
+
+  const handleResolveUltimatum = (accept: boolean) => {
+    const res = resolveUltimatum(neighborRef.current, metricsRef.current, accept);
+    showToast(res.message);
+    if (!res.ok) return;
+    runSimulationTick(
+      gridRef.current,
+      metricsRef.current,
+      policiesRef.current,
+      mayorRef.current,
+      false,
+      neighborRef.current,
+    );
+    syncSnapshots();
+    setTileRevision((r) => r + 1);
+  };
+
+  const handleCounterIntel = () => {
+    const res = launchCounterIntelligence(
+      gridRef.current,
+      metricsRef.current,
+      policiesRef.current,
+      neighborRef.current,
+    );
+    showToast(res.message);
+    if (!res.ok) return;
+    runSimulationTick(
+      gridRef.current,
+      metricsRef.current,
+      policiesRef.current,
+      mayorRef.current,
+      false,
+      neighborRef.current,
+    );
+    syncSnapshots();
+    setTileRevision((r) => r + 1);
+  };
+
+  const handleFocusValmont = () => {
+    cameraControlRef.current?.jumpTo(36, -64);
   };
 
   const handleContinueMandate = () => {
@@ -701,12 +1020,13 @@ export default function App() {
   };
 
   const createSavePayload = (): SavePayload => ({
-    version: 5,
+    version: 6,
     seed: seedRef.current,
     grid: gridRef.current,
     metrics: metricsRef.current,
     policies: policiesRef.current,
     mayor: mayorRef.current,
+    neighbor: neighborRef.current,
     savedAt: new Date().toISOString(),
   });
 
@@ -722,6 +1042,10 @@ export default function App() {
       ...payload.policies,
     };
     mayorRef.current = payload.mayor ?? createInitialMayor(payload.metrics);
+    neighborRef.current = {
+      ...createInitialNeighborState(),
+      ...(payload.neighbor ?? {}),
+    };
     setPoliciesView({ ...policiesRef.current });
     runSimulationTick(
       gridRef.current,
@@ -729,6 +1053,7 @@ export default function App() {
       policiesRef.current,
       mayorRef.current,
       false,
+      neighborRef.current,
     );
     syncSnapshots();
     setSelectedCoord(null);
@@ -781,6 +1106,7 @@ export default function App() {
     metricsRef.current = world.metrics;
     policiesRef.current = world.policies;
     mayorRef.current = world.mayor;
+    neighborRef.current = world.neighbor;
     setPoliciesView({ ...world.policies });
     setChirps(world.chirps);
     syncSnapshots();
@@ -800,6 +1126,10 @@ export default function App() {
   const selectedTile =
     selectedCoord ? gridRef.current[selectedCoord.x]?.[selectedCoord.z] ?? null : null;
 
+  const takeoverAssessment = diplomacyOpen
+    ? computeTakeoverAssessment(gridRef.current, metricsView, policiesView, neighborView)
+    : null;
+
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#0B1018]">
       <div className="absolute inset-0">
@@ -807,6 +1137,7 @@ export default function App() {
           gridRef={gridRef}
           metricsRef={metricsRef}
           policiesRef={policiesRef}
+          neighborRef={neighborRef}
           activeTool={activeTool}
           overlayMode={overlayMode}
           simSpeed={simSpeed}
@@ -817,28 +1148,31 @@ export default function App() {
           onCameraMove={setCameraInfo}
           onTileAction={handleTileAction}
           onHoverTile={setHoveredTile}
+          onHoverValidation={setHoverValidation}
         />
       </div>
 
       <TopBar
         metrics={metricsView}
         mayor={mayorView}
+        neighbor={neighborView}
         simSpeed={simSpeed}
         overlayMode={overlayMode}
         gangPactActive={policiesView.gangPact}
         onSetSpeed={setSimSpeed}
         onSetOverlay={setOverlayMode}
         onOpenMairie={() => setMairieOpen(true)}
+        onOpenDiplomacy={() => setDiplomacyOpen(true)}
         onOpenSaveLoad={() => setSaveLoadOpen(true)}
       />
 
-      <ChirperFeed messages={chirps} />
+      <ChirperFeed messages={chirps} leftDockCollapsed={leftDockCollapsed} />
 
       {/* Overlay Color Legend */}
       {overlayMode !== 'normal' && (
-        <div className="pointer-events-auto fixed bottom-36 left-4 z-20 px-3.5 py-2.5 bg-[#0B1018]/92 border border-white/12 rounded-xl text-xs text-slate-200 space-y-1.5">
-          <div className="font-semibold text-white">
-            {overlayMode === 'transit' && 'Calque : Réseau de Bus & Pôles'}
+        <div className="pointer-events-auto fixed top-14 left-1/2 -translate-x-1/2 z-20 px-3.5 py-2 bg-[#0B1018]/94 border border-white/12 rounded-xl text-xs text-slate-200 space-y-1 shadow-xl">
+          <div className="font-semibold text-white text-center">
+            {overlayMode === 'transit' && 'Calque : Bus, Rail & Pôles'}
             {overlayMode === 'resources' && 'Calque : Ressources & Montagnes'}
             {overlayMode === 'tourism' && 'Calque : Tourisme & Attractivité'}
             {overlayMode === 'crime' && 'Calque : Criminalité & Patrouilles'}
@@ -852,7 +1186,10 @@ export default function App() {
                 <span className="w-2.5 h-2.5 rounded-xs bg-teal-400" /> Arrêt Bus
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-xs bg-sky-500" /> Ligne Bus / Port
+                <span className="w-2.5 h-2.5 rounded-xs bg-violet-500" /> Rail &amp; Gares
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-xs bg-sky-500" /> Port / Bus
               </span>
             </div>
           ) : overlayMode === 'resources' ? (
@@ -912,8 +1249,28 @@ export default function App() {
         </div>
       )}
 
+      {hoverValidation && (
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-lg bg-rose-950/95 border border-rose-400/70 text-xs font-semibold text-rose-100 shadow-lg ${
+            overlayMode !== 'normal' ? 'top-32' : 'top-16'
+          }`}
+        >
+          {hoverValidation}
+        </div>
+      )}
+
       {toastMsg && (
-        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-lg bg-[#0B1018]/95 border border-amber-400/40 text-xs font-medium text-amber-200 shadow-lg">
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-lg bg-[#0B1018]/95 border border-amber-400/40 text-xs font-medium text-amber-200 shadow-lg ${
+            hoverValidation
+              ? overlayMode !== 'normal'
+                ? 'top-42'
+                : 'top-26'
+              : overlayMode !== 'normal'
+                ? 'top-32'
+                : 'top-16'
+          }`}
+        >
           {toastMsg}
         </div>
       )}
@@ -922,8 +1279,11 @@ export default function App() {
         <TileInspector
           tile={selectedTile}
           treasury={metricsView.treasury}
+          policeCount={metricsView.policeCount}
           onClose={() => setSelectedCoord(null)}
           onUpgrade={handleManualUpgrade}
+          onExpandFacility={handleExpandFacility}
+          onRenovateFacility={handleRenovateFacility}
           onRotate={handleRotateTile}
           onDemolish={handleDemolishSelected}
           onTogglePatrol={handleTogglePatrol}
@@ -933,14 +1293,18 @@ export default function App() {
         />
       )}
 
-      <BottomDock
+      <LeftToolDock
         activeTool={activeTool}
         treasury={metricsView.treasury}
         hoveredTile={hoveredTile}
         overlayMode={overlayMode}
+        neighborStance={neighborView.stance}
+        collapsed={leftDockCollapsed}
+        onToggleCollapsed={() => setLeftDockCollapsed((c) => !c)}
         onSelectTool={setActiveTool}
         onSelectOverlay={setOverlayMode}
         onOpenMairie={() => setMairieOpen(true)}
+        onOpenDiplomacy={() => setDiplomacyOpen(true)}
       />
 
       <NavCornerWidget
@@ -963,6 +1327,21 @@ export default function App() {
           onTakeLoan={handleTakeLoan}
           onRepayLoan={handleRepayLoan}
           onClose={() => setMairieOpen(false)}
+        />
+      )}
+
+      {diplomacyOpen && takeoverAssessment && (
+        <DiplomacyModal
+          neighbor={neighborView}
+          metrics={metricsView}
+          assessment={takeoverAssessment}
+          onCooperate={handleCooperateNeighbor}
+          onSanctions={handleSanctionsNeighbor}
+          onLaunchTakeover={handleLaunchTakeover}
+          onResolveUltimatum={handleResolveUltimatum}
+          onCounterIntel={handleCounterIntel}
+          onFocusValmont={handleFocusValmont}
+          onClose={() => setDiplomacyOpen(false)}
         />
       )}
 

@@ -8,6 +8,27 @@ export const BUS_STOP_COST = 0.8; // 0.8 M€ per bus stop placed on a road
 export const GANG_PACT_SIGNING_BONUS = 80.0; // +80.0 M€ immediate cash
 export const GANG_PACT_DAILY_INCOME = 4.5; // +4.5 M€/jour
 
+export const SEAPORT_BASE_FOOTPRINT = { w: 4, d: 3 };
+export const SEAPORT_EXPANDED_FOOTPRINT = { w: 5, d: 4 };
+export const AIRPORT_BASE_FOOTPRINT = { w: 6, d: 4 };
+export const AIRPORT_EXPANDED_FOOTPRINT = { w: 8, d: 5 };
+export const AMUSEMENT_BASE_FOOTPRINT = { w: 4, d: 4 };
+export const AMUSEMENT_EXPANDED_FOOTPRINT = { w: 5, d: 5 };
+export const WATERPARK_BASE_FOOTPRINT = { w: 4, d: 3 };
+export const WATERPARK_EXPANDED_FOOTPRINT = { w: 5, d: 4 };
+export const SKI_BASE_FOOTPRINT = { w: 4, d: 4 };
+export const SKI_EXPANDED_FOOTPRINT = { w: 5, d: 5 };
+
+export const SEAPORT_EXPAND_COST = 32.0;
+export const AIRPORT_EXPAND_COST = 48.0;
+export const AMUSEMENT_EXPAND_COST = 34.0;
+export const WATERPARK_EXPAND_COST = 28.0;
+export const SKI_EXPAND_COST = 38.0;
+export const COUNTER_INTEL_COST = 8.0;
+export const RAIL_COST = 0.6;
+export const RAIL_BRIDGE_COST = 2.2;
+export const TAKEOVER_COST = 55.0;
+
 export type TerrainType =
   | 'grass'
   | 'water'
@@ -22,6 +43,9 @@ export type BuildingType =
   | 'none'
   | 'highway'
   | 'road'
+  | 'rail'
+  | 'train_station'
+  | 'freight_station'
   | 'residential'
   | 'commercial'
   | 'industrial'
@@ -39,15 +63,23 @@ export type BuildingType =
   | 'waste'
   | 'monument'
   | 'luxury_hotel'
-  | 'scenic_park';
+  | 'scenic_park'
+  | 'amusement_park'
+  | 'water_park'
+  | 'ski_resort'
+  | 'hydro_dam'
+  | 'mountain_chalet'
+  | 'border_outpost';
 
 export type ToolCategory =
   | 'inspect'
   | 'roads'
+  | 'rail'
   | 'zones'
   | 'industry'
   | 'transport'
   | 'tourism'
+  | 'leisure'
   | 'utilities'
   | 'services'
   | 'terraform'
@@ -57,6 +89,9 @@ export type ToolId =
   | 'select'
   | 'road'
   | 'bus_stop'
+  | 'rail'
+  | 'train_station'
+  | 'freight_station'
   | 'residential'
   | 'commercial'
   | 'industrial'
@@ -67,6 +102,9 @@ export type ToolId =
   | 'monument'
   | 'luxury_hotel'
   | 'scenic_park'
+  | 'amusement_park'
+  | 'water_park'
+  | 'ski_resort'
   | 'power_coal'
   | 'power_solar'
   | 'water_tower'
@@ -105,7 +143,50 @@ export type AlertType =
   | 'depleted'
   | 'disabled';
 
+export type CrimeIncidentType =
+  | 'none'
+  | 'burglary'
+  | 'trafficking'
+  | 'racket'
+  | 'gang_ops'
+  | 'riot';
+
 export type PoliceApproach = 'prevention' | 'firm';
+
+export type TileOwner = 'player' | 'neighbor';
+
+export type NeighborStance = 'trade' | 'neutral' | 'tension' | 'blockade' | 'war' | 'annexed';
+
+export interface NeighborUltimatum {
+  amount: number; // Tribute demanded in M€
+  ticksLeft: number;
+  reason: string;
+}
+
+export interface NeighborCityState {
+  name: string;
+  treasury: number; // M€
+  population: number;
+  security: number; // 0..100 defense readiness
+  relation: number; // 0..100 diplomatic relation
+  stance: NeighborStance;
+  roadLinked: boolean;
+  railLinked: boolean;
+  seaLinked: boolean;
+  tradeIncomePerDay: number; // M€/jour
+  customsTariff: number; // 0..35 (%)
+  battleTicks: number; // >0 while 3D armored assault is active
+  battlePowerPlayer: number;
+  battlePowerNeighbor: number;
+  lastOutcome: 'none' | 'victory' | 'defeat';
+  resistanceTicks: number;
+  sabotageTicks: number;
+  spyActiveTicks: number;
+  counterIntelCooldown: number;
+  mountainOutposts: number;
+  ultimatumPending: NeighborUltimatum | null;
+  lastHarassmentMsg: string | null;
+}
 
 export interface TileData {
   x: number;
@@ -118,9 +199,19 @@ export interface TileData {
   maxMetalStock: number;
   forestStock: number; // finite wood/forest stock (30 000 t)
   building: BuildingType;
+  hasRail?: boolean; // true on rail tiles, stations, and road level crossings
+  owner?: TileOwner; // 'player' (default) or 'neighbor' (autonomous AI city-state)
+  isBorder?: boolean; // visible border / customs strip
+  // Multi-tile footprint metadata (for Airport, Seaport, Amusement Park, Water Park, Ski Resort)
+  isAnchor?: boolean;
+  anchorX?: number;
+  anchorZ?: number;
+  footprintW?: number;
+  footprintD?: number;
+  expansionTier?: number; // 1 = base footprint, 2 = expanded footprint
   hasBusStop: boolean; // Bus stop shelter placed directly on road tiles
   busLineId: number; // 0 = unassigned, 1+ = connected bus line cluster
-  level: number; // 1..6 for R/C/I
+  level: number; // 1..6 for R/C/I, 1..3 renovation tier for Seaport/Airport/Leisure
   upgradeProgress: number; // 0..100
   rotation: number;
   occupants: number;
@@ -136,12 +227,15 @@ export interface TileData {
   wasteLevel: number;
   hasGoods: boolean;
   busCoverage: number; // 0..100 transit boost around bus corridors
+  railCoverage?: number; // 0..100 transit boost around passenger rail stations
   landValue: number; // 0..100
   pollution: number; // 0..100
   trafficDensity: number; // 0..100
   serviceCoverage: number; // 0..100
   crimeLevel: number; // 0..100
   hasTrafficking: boolean;
+  crimeType?: CrimeIncidentType;
+  crimeTimer?: number;
   hasProtest: boolean;
   patrolAssigned: boolean;
   policeCoverage: number; // 0..100
@@ -232,6 +326,7 @@ export interface EconomyBreakdown {
   taxComIncome: number;
   taxIndIncome: number;
   exportIncome: number;
+  neighborTradeIncome: number;
   tourismIncome: number;
   gangPactIncome: number;
   carbonTaxIncome: number;
@@ -255,17 +350,23 @@ export interface CityMetrics {
   unemploymentRate: number;
   happiness: number;
   crimeIndex: number;
+  crimeIncidentsCount: number;
+  policeCount: number;
   activeProtests: number;
   traffickingFoci: number;
   metalExtractedTotal: number;
   tourismVisitors: number;
   tourismAppeal: number; // 0..100
-  exportIncome: number; // M€/tick from factories, mines, seaport & airport
+  exportIncome: number; // M€/tick from factories, mines, seaport, airport & freight rail
   seaportCount: number;
   airportCount: number;
   busStopCount: number;
   busLineCount: number;
   busPassengers: number;
+  railCount: number;
+  stationCount: number;
+  trainPassengers: number;
+  pedestriansCount: number;
   trafficFlow: number;
   powerProduced: number;
   powerConsumed: number;
@@ -347,6 +448,51 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDefinition> = {
     category: 'roads',
     shortcut: '1',
   },
+  rail: {
+    id: 'rail',
+    name: 'Voie Ferrée / Passage à Niveau',
+    shortDesc: 'Rails libres · Pont sur eau, passage à niveau sur route',
+    cost: RAIL_COST,
+    upkeep: 0.01,
+    powerUse: 0,
+    powerProd: 0,
+    waterUse: 0,
+    waterProd: 0,
+    pollution: 0,
+    radius: 0,
+    category: 'rail',
+    shortcut: 'F',
+  },
+  train_station: {
+    id: 'train_station',
+    name: 'Gare Voyageurs',
+    shortDesc: 'Trains 3D de passagers · Désengorge les routes (rayon 8)',
+    cost: 16.0,
+    upkeep: 0.24,
+    powerUse: 8,
+    powerProd: 0,
+    waterUse: 4,
+    waterProd: 0,
+    pollution: 0,
+    radius: 8,
+    category: 'rail',
+    shortcut: 'Y',
+  },
+  freight_station: {
+    id: 'freight_station',
+    name: 'Gare de Fret Ferroviaire',
+    shortDesc: 'Trains de marchandises · Relie usines, port & cité voisine',
+    cost: 20.0,
+    upkeep: 0.3,
+    powerUse: 10,
+    powerProd: 0,
+    waterUse: 4,
+    waterProd: 0,
+    pollution: 5,
+    radius: 9,
+    category: 'rail',
+    shortcut: 'J',
+  },
   residential: {
     id: 'residential',
     name: 'Zone Résidentielle (R)',
@@ -424,8 +570,8 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDefinition> = {
   },
   seaport: {
     id: 'seaport',
-    name: 'Port Maritime',
-    shortDesc: 'Sur la côte · Navires cargo, +35% export & tourisme maritime',
+    name: 'Port Maritime (4×3)',
+    shortDesc: 'Littoral & mer (4×3) · Extensible 5×4, rénovable Niv. 3',
     cost: 42.0,
     upkeep: 0.65,
     powerUse: 16,
@@ -433,14 +579,14 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDefinition> = {
     waterUse: 8,
     waterProd: 0,
     pollution: 10,
-    radius: 7,
+    radius: 9,
     category: 'transport',
     shortcut: 'P',
   },
   airport: {
     id: 'airport',
-    name: 'Aéroport International',
-    shortDesc: 'Piste, avions 3D & terminal · Afflux massif de touristes & prestige',
+    name: 'Aéroport International (6×4)',
+    shortDesc: 'Grande piste (6×4) · Extensible 8×5, rénovable Niv. 3',
     cost: 68.0,
     upkeep: 1.05,
     powerUse: 26,
@@ -448,7 +594,7 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDefinition> = {
     waterUse: 12,
     waterProd: 0,
     pollution: 16,
-    radius: 9,
+    radius: 12,
     category: 'transport',
     shortcut: 'I',
   },
@@ -496,6 +642,91 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDefinition> = {
     radius: 6,
     category: 'tourism',
     shortcut: 'V',
+  },
+  amusement_park: {
+    id: 'amusement_park',
+    name: "Parc d'Attractions (4×4)",
+    shortDesc: 'Grande Roue & montagnes russes · Extensible 5×5, touristes bus/train',
+    cost: 46.0,
+    upkeep: 0.72,
+    powerUse: 22,
+    powerProd: 0,
+    waterUse: 10,
+    waterProd: 0,
+    pollution: 2,
+    radius: 10,
+    category: 'leisure',
+    shortcut: 'C',
+  },
+  water_park: {
+    id: 'water_park',
+    name: 'Parc Aquatique (4×3)',
+    shortDesc: 'Toboggans & bassins à vagues · Extensible 5×4, idéal littoral/plaine',
+    cost: 38.0,
+    upkeep: 0.58,
+    powerUse: 16,
+    powerProd: 0,
+    waterUse: 22,
+    waterProd: 0,
+    pollution: 0,
+    radius: 9,
+    category: 'leisure',
+  },
+  ski_resort: {
+    id: 'ski_resort',
+    name: 'Station de Ski (4×4)',
+    shortDesc: 'Montagne uniquement · Pistes, télécabines 3D & skieurs, extensible 5×5',
+    cost: 52.0,
+    upkeep: 0.85,
+    powerUse: 24,
+    powerProd: 0,
+    waterUse: 14,
+    waterProd: 0,
+    pollution: 0,
+    radius: 11,
+    category: 'leisure',
+  },
+  mountain_chalet: {
+    id: 'mountain_chalet',
+    name: 'Chalet Alpin',
+    shortDesc: 'Habitat de montagne · Séjour panoramique en altitude',
+    cost: 2.8,
+    upkeep: 0,
+    powerUse: 3,
+    powerProd: 0,
+    waterUse: 3,
+    waterProd: 0,
+    pollution: 0,
+    radius: 0,
+    category: 'zones',
+  },
+  hydro_dam: {
+    id: 'hydro_dam',
+    name: 'Barrage Hydroélectrique',
+    shortDesc: '+135 MW · Énergie hydraulique & réserve d’eau de montagne',
+    cost: 40.0,
+    upkeep: 0.45,
+    powerUse: 0,
+    powerProd: 135,
+    waterUse: 0,
+    waterProd: 90,
+    pollution: 0,
+    radius: 12,
+    category: 'utilities',
+  },
+  border_outpost: {
+    id: 'border_outpost',
+    name: 'Avant-Poste Douanier',
+    shortDesc: 'Garnison & contrôle frontalier en haute altitude',
+    cost: 18.0,
+    upkeep: 0.3,
+    powerUse: 4,
+    powerProd: 0,
+    waterUse: 2,
+    waterProd: 0,
+    pollution: 0,
+    radius: 8,
+    category: 'services',
   },
   power_coal: {
     id: 'power_coal',
@@ -626,6 +857,7 @@ export interface SavePayload {
   metrics: CityMetrics;
   policies: PoliciesState;
   mayor?: MayorState;
+  neighbor?: NeighborCityState;
   savedAt: string;
 }
 

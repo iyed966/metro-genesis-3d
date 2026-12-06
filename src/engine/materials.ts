@@ -43,7 +43,31 @@ export interface MaterialLibrary {
   placardRed: THREE.MeshStandardMaterial;
   flareOrange: THREE.MeshStandardMaterial;
   patrolBeacon: THREE.MeshBasicMaterial;
+  crimeBeacon: THREE.MeshBasicMaterial;
+  criminalCoat: THREE.MeshStandardMaterial;
+  citizenBody: THREE.MeshStandardMaterial;
+  skinTone: THREE.MeshStandardMaterial;
+  beaconRed: THREE.MeshStandardMaterial;
+  beaconGreen: THREE.MeshStandardMaterial;
   smoke: THREE.MeshStandardMaterial;
+  railSteel: THREE.MeshStandardMaterial;
+  railBallast: THREE.MeshStandardMaterial;
+  railSleeper: THREE.MeshStandardMaterial;
+  borderPost: THREE.MeshStandardMaterial;
+  armorGreen: THREE.MeshStandardMaterial;
+  muzzleFlash: THREE.MeshStandardMaterial;
+  trainLocoRed: THREE.MeshStandardMaterial;
+  trainCoachBlue: THREE.MeshStandardMaterial;
+  freightWagonAmber: THREE.MeshStandardMaterial;
+  snowSlope: THREE.MeshStandardMaterial;
+  poolWater: THREE.MeshStandardMaterial;
+  coasterRed: THREE.MeshStandardMaterial;
+  slideBlue: THREE.MeshStandardMaterial;
+  slideYellow: THREE.MeshStandardMaterial;
+  chaletWood: THREE.MeshStandardMaterial;
+  skiCoat: THREE.MeshStandardMaterial;
+  cableSteel: THREE.MeshStandardMaterial;
+  damConcrete: THREE.MeshStandardMaterial;
   alertMaterials: Record<AlertType, THREE.SpriteMaterial>;
   dispose: () => void;
 }
@@ -324,6 +348,52 @@ export function createMaterialLibrary(maxAnisotropy = 4): MaterialLibrary {
       depthWrite: false,
     }),
   );
+  const crimeBeacon = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const criminalCoat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.78,
+      metalness: 0.12,
+    }),
+  );
+  const citizenBody = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.68,
+      metalness: 0.05,
+    }),
+  );
+  const skinTone = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf1c27d,
+      roughness: 0.75,
+      metalness: 0.02,
+    }),
+  );
+  const beaconRed = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.9,
+      roughness: 0.25,
+    }),
+  );
+  const beaconGreen = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x22c55e,
+      emissiveIntensity: 1.5,
+      roughness: 0.25,
+    }),
+  );
   const smoke = track(
     new THREE.MeshStandardMaterial({
       color: 0xcbd5e1,
@@ -332,6 +402,77 @@ export function createMaterialLibrary(maxAnisotropy = 4): MaterialLibrary {
       roughness: 1.0,
       depthWrite: false,
     }),
+  );
+  const railSteel = track(
+    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.85 }),
+  );
+  const railBallast = track(
+    new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.94, metalness: 0.02 }),
+  );
+  const railSleeper = track(
+    new THREE.MeshStandardMaterial({ color: 0x5c3d2e, roughness: 0.9, metalness: 0.04 }),
+  );
+  const borderPost = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0x78350f,
+      emissiveIntensity: 0.28,
+      roughness: 0.45,
+      metalness: 0.3,
+    }),
+  );
+  const armorGreen = track(
+    new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.62, metalness: 0.36 }),
+  );
+  const muzzleFlash = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xfef08a,
+      emissiveIntensity: 2.3,
+      roughness: 0.2,
+    }),
+  );
+  const trainLocoRed = track(
+    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.34, metalness: 0.42 }),
+  );
+  const trainCoachBlue = track(
+    new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.35, metalness: 0.35 }),
+  );
+  const freightWagonAmber = track(
+    new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.55, metalness: 0.32 }),
+  );
+  const snowSlope = track(
+    new THREE.MeshStandardMaterial({ color: 0xf4f8fc, roughness: 0.58, metalness: 0.04 }),
+  );
+  const poolWater = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0891b2,
+      emissiveIntensity: 0.14,
+      roughness: 0.16,
+      metalness: 0.25,
+    }),
+  );
+  const coasterRed = track(
+    new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.45 }),
+  );
+  const slideBlue = track(
+    new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.28, metalness: 0.18 }),
+  );
+  const slideYellow = track(
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.32, metalness: 0.15 }),
+  );
+  const chaletWood = track(
+    new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.86, metalness: 0.04 }),
+  );
+  const skiCoat = track(
+    new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.65, metalness: 0.08 }),
+  );
+  const cableSteel = track(
+    new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.8 }),
+  );
+  const damConcrete = track(
+    new THREE.MeshStandardMaterial({ color: 0x7c8591, roughness: 0.86, metalness: 0.06 }),
   );
 
   const alertMaterials: Record<AlertType, THREE.SpriteMaterial> = {
@@ -393,7 +534,31 @@ export function createMaterialLibrary(maxAnisotropy = 4): MaterialLibrary {
     placardRed,
     flareOrange,
     patrolBeacon,
+    crimeBeacon,
+    criminalCoat,
+    citizenBody,
+    skinTone,
+    beaconRed,
+    beaconGreen,
     smoke,
+    railSteel,
+    railBallast,
+    railSleeper,
+    borderPost,
+    armorGreen,
+    muzzleFlash,
+    trainLocoRed,
+    trainCoachBlue,
+    freightWagonAmber,
+    snowSlope,
+    poolWater,
+    coasterRed,
+    slideBlue,
+    slideYellow,
+    chaletWood,
+    skiCoat,
+    cableSteel,
+    damConcrete,
     alertMaterials,
     dispose: () => {
       disposable.forEach((d) => d.dispose());
